@@ -79,7 +79,38 @@ def load_shard(path: str):
     return d
 
 
+RECORD_DTYPE = np.dtype(
+    [
+        ("boards", np.uint8, 64),
+        ("aux", np.uint8, 3),
+        ("pol_idx", np.uint16, 5),
+        ("pol_p", np.float32, 5),
+        ("value", np.float32),
+    ],
+    align=False,
+)
+
+
 def load_split(paths: list[str]):
+    if paths[0].endswith(".bin"):
+        sizes = [os.path.getsize(p) // RECORD_DTYPE.itemsize for p in paths]
+        total = sum(sizes)
+        out = {
+            "boards": np.empty((total, 64), np.uint8),
+            "aux": np.empty((total, 3), np.uint8),
+            "pol_idx": np.empty((total, 5), np.uint16),
+            "pol_p": np.empty((total, 5), np.float32),
+            "value": np.empty((total,), np.float32),
+        }
+        pos = 0
+        for p, n in zip(paths, sizes):
+            arr = np.fromfile(p, dtype=RECORD_DTYPE, count=n)
+            for k in out:
+                out[k][pos : pos + n] = arr[k]
+            pos += n
+        out["pol_idx"][out["pol_idx"] == PAD] = 0
+        return out
+
     sizes = []
     for p in paths:
         with np.load(p) as z:
@@ -197,8 +228,11 @@ def main():
     sched_muon = torch.optim.lr_scheduler.LambdaLR(opt_muon, lr_lambda)
     sched_adam = torch.optim.lr_scheduler.LambdaLR(opt_adam, lr_lambda)
 
-    shards = sorted(glob.glob(os.path.join(args.data, "train_*.npz")))
-    val = load_split([os.path.join(args.data, "val.npz")])
+    shards = sorted(glob.glob(os.path.join(args.data, "train_*.bin"))) or sorted(glob.glob(os.path.join(args.data, "train_*.npz")))
+    val_path = os.path.join(args.data, "val.bin")
+    if not os.path.exists(val_path):
+        val_path = os.path.join(args.data, "val.npz")
+    val = load_split([val_path])
     print(f"Found {len(shards)} train shards, val {len(val['value']):,} positions", flush=True)
 
     train = load_split(shards)
