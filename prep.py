@@ -18,7 +18,7 @@ from multiprocessing import Pool
 import chess
 import numpy as np
 
-from pawn.board import encode_fen, fen_key, pv_wp_white, uci_to_idx
+from pawn.board import encode_fen, fen_key, halfmove_bucket, pv_wp_white, uci_to_idx
 
 K = 5
 CASTLE_KING_TAKES_ROOK = {"e1h1": "e1g1", "e1a1": "e1c1", "e8h8": "e8g8", "e8a8": "e8c8"}
@@ -48,7 +48,7 @@ def init_worker(keys):
 def parse(lines):
     n = len(lines)
     boards = np.zeros((n, 64), np.uint8)
-    aux = np.zeros((n, 2), np.uint8)
+    aux = np.zeros((n, 3), np.uint8)
     pol_idx = np.full((n, K), 65535, np.uint16)
     pol_p = np.zeros((n, K), np.float16)
     value = np.zeros(n, np.float16)
@@ -63,6 +63,8 @@ def parse(lines):
             continue
         ev = max(d["evals"], key=lambda e: (e["depth"], len(e["pvs"])))
         b, c, e, flip = encode_fen(fen)
+        parts = fen.split()
+        hm = halfmove_bucket(int(parts[4])) if len(parts) > 4 and parts[4].isdigit() else 0
         wps, moves = [], []
         for pv in ev["pvs"][:K]:
             if not pv.get("line"):
@@ -79,7 +81,7 @@ def parse(lines):
         w = [math.exp((x - best) / POLICY_TAU) for x in wps]
         s = sum(w)
         boards[j] = b
-        aux[j] = (c, e)
+        aux[j] = (c, e, hm)
         for k, (m, x) in enumerate(zip(moves, w)):
             pol_idx[j, k] = m
             pol_p[j, k] = x / s
@@ -114,6 +116,7 @@ def main():
     ap.add_argument("--skip-lines", type=int, default=0, help="resume a dump that earlier runs consumed")
     ap.add_argument("--first-shard", type=int, default=0)
     ap.add_argument("--no-val", action="store_true")
+    ap.add_argument("--url", default=None, help="Stream .jsonl.zst directly from URL using zstandard")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
@@ -122,8 +125,19 @@ def main():
 
     total, shard_i, buf, buf_n = 0, args.first_shard, [], 0
     val_done = args.no_val
-    stream = itertools.islice(sys.stdin, args.skip_lines, None)
-    with Pool(os.cpu_count() - 2, initializer=init_worker, initargs=(keys,)) as pool:
+    if args.url:
+        import io
+        import urllib.request
+        import zstandard as zstd
+
+        resp = urllib.request.urlopen(args.url)
+        dctx = zstd.ZstdDecompressor()
+        text_stream = io.TextIOWrapper(dctx.stream_reader(resp), encoding="utf-8")
+        stream = itertools.islice(text_stream, args.skip_lines, None)
+    else:
+        stream = itertools.islice(sys.stdin, args.skip_lines, None)
+    n_workers = max(1, os.cpu_count() or 2)
+    with Pool(n_workers, initializer=init_worker, initargs=(keys,)) as pool:
         for res in pool.imap(parse, chunks(stream, 20_000)):
             buf.append(res)
             buf_n += len(res[0])
