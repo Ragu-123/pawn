@@ -3,3 +3,5 @@ checkpoints/
 __pycache__/
 .venv/
 .DS_Store
+
+*.egg-info/

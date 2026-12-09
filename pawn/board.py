@@ -15,6 +15,16 @@ OPP = {c: i + 7 for i, c in enumerate(PIECES)}  # 7..12
 N_PIECE = 13
 N_CASTLE = 16
 N_EP = 9
+N_HALFMOVE = 16
+PROMO_PIECES = ("q", "r", "b", "n")
+PROMO_TO_IDX = {p: i for i, p in enumerate(PROMO_PIECES)}
+
+
+def halfmove_bucket(halfmove: int) -> int:
+    """Bucket 50-move halfmove clock (0..100+) into 0..15."""
+    if halfmove <= 0:
+        return 0
+    return min(15, 1 + (halfmove * 15) // 100)
 
 
 def fen_key(fen: str) -> str:
